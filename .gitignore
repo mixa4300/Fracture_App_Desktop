@@ -1,0 +1,25 @@
+# Артефакты сборки
+build/
+dist/
+*.spec
+
+# Python
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# Локальные данные и логи — НИКОГДА не загружать в репозиторий
+*.log
+startup_log.txt
+key_fallback.txt
+config.json
+login_fallback.txt
+data/
+spike/
+test_client_live.py
+
+# IDE
+.idea/
+.vscode/
