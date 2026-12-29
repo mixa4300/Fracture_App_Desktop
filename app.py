@@ -23,6 +23,8 @@ import calculator
 import client as client_mod
 import config as cfg_mod
 import credentials
+import i18n
+from i18n import t
 
 
 def asset_path(name: str) -> str:
@@ -31,7 +33,43 @@ def asset_path(name: str) -> str:
     return os.path.join(base, "assets", name)
 
 
-APP_BUILD = "2026-12-28-17"   # метка сборки — видна в заголовке окна; помогла
+def _lang_switcher(on_pick=None):
+    """🌐 RU|EN — компактный переключатель языка (правый верхний угол).
+    on_pick(btn, code) — свой обработчик (живая перестройка окна входа);
+    по умолчанию — _switch_lang (сохранить + попросить перезапуск)."""
+    row = QHBoxLayout()
+    row.addStretch(1)
+    row.addWidget(QLabel("🌐"))
+    for code, label in (("ru", "RU"), ("en", "EN")):
+        b = QPushButton(label)
+        b.setCheckable(True)
+        b.setChecked(i18n.lang() == code)
+        b.setToolTip("Русский" if code == "ru" else "English")
+        b.setStyleSheet("font-weight:700;" if i18n.lang() == code else "")
+        b.clicked.connect(lambda _=False, c=code: (on_pick or _switch_lang)(b, c))
+        row.addWidget(b)
+    return row
+
+
+def _switch_lang(btn, code):
+    """Запасной обработчик переключателя (окна без своего on_pick): сохранить
+    язык + попросить ручной перезапуск. САМОПЕРЕЗАПУСКА через os.execv НЕТ:
+    в PyInstaller onefile новый процесс стартует без certifi\\cacert.pem →
+    TLS-краш при входе (ошибка пользователя, сборка -18)."""
+    if i18n.lang() == code:
+        return
+    i18n.set_lang(code)
+    parent = btn.window() or btn
+    QMessageBox.information(parent, t("Язык сохранён"),
+                            t("Перезапустите приложение, чтобы применить язык."))
+
+
+# Держим ссылку на перестроенное главное окно (иначе GC закроет его — у окна
+# нет родителя, а main() держит ссылку только на ПЕРВОЕ окно)
+MAIN_WINDOW = None
+
+
+APP_BUILD = "2026-12-28-26"   # метка сборки — видна в заголовке окна; помогла
                               # понять, что exe собран из устаревшей копии кода
 
 
@@ -48,8 +86,13 @@ def _global_excepthook(typ, val, tb):
     except Exception:
         pass
     try:
-        QMessageBox.critical(None, "Ошибка приложения",
-                             txt[-1200:] + "\n\nПолный текст — в файле FractureAppDesktop_error.log (Домашняя папка)")
+        # В диалоге — ТОЛЬКО понятный текст: traceback'ы пользователю не показываем
+        # (заказ 2026-12-29); полный текст уже записан в файл выше — его можно
+        # попросить прислать в поддержку.
+        QMessageBox.critical(None, t("Ошибка приложения"),
+                             t("Необработанная ошибка приложения. Полный текст записан "
+                               "в файл FractureAppDesktop_error.log (домашняя папка). "
+                               "Если ошибка повторяется — напишите в поддержку: hv_k1c@bk.ru"))
     except Exception:
         pass
     sys.__excepthook__(typ, val, tb)
@@ -169,7 +212,7 @@ class LoginDialog(QDialog):
 
     def __init__(self, base_url: str, parent=None, resume_api=None, resume_user: str = ""):
         super().__init__(parent)
-        self.setWindowTitle(f"Вход — Fracture App Desktop {APP_BUILD}")
+        self.setWindowTitle(f"{t('Вход — Fracture App Desktop')} {APP_BUILD}")
         self.resize(760, 720)
         self.base_url = base_url
         # resume_api — тихий вход по сохранённым логину/паролю, дошёл до шага 2FA:
@@ -177,6 +220,9 @@ class LoginDialog(QDialog):
         self._api = resume_api
         self._resume = resume_api is not None
         self._stage = "code" if self._resume else "password"
+        # Реестр для живой перестройки языка без перезапуска (поля сохраняются)
+        self._tr = []        # [(QLabel, ключ, html)]
+        self._tr_hdr = []    # [(row, col, ключ)] заголовков таблицы примеров
         if not self._resume:
             # Обычный вход: подставим remembered-логин, если он сохранён
             try:
@@ -189,6 +235,9 @@ class LoginDialog(QDialog):
         layout = QVBoxLayout(_inner)
         _scroll = QScrollArea(self); _scroll.setWidgetResizable(True); _scroll.setWidget(_inner)
         _outer = QVBoxLayout(self); _outer.addWidget(_scroll)
+        # Переключатель языка 🌐 RU|EN — правый верхний угол (заказ 2026-12-29);
+        # в окне входа — живая перестройка (без перезапуска и потери полей)
+        layout.addLayout(_lang_switcher(on_pick=self._pick_login))
         logo = QLabel()
         pix = QPixmap(asset_path("logo.png"))
         if not pix.isNull():
@@ -198,11 +247,11 @@ class LoginDialog(QDialog):
         h = QLabel("Fracture App"); h.setStyleSheet("font-size:22px; font-weight:700;")
         h.setAlignment(Qt.AlignCenter)
         layout.addWidget(h)
-        layout.addWidget(QLabel("<b>О приложении</b>"))
-        layout.addWidget(QLabel("Приложение помогает в обработке фото отпечатков "
-                                "микротвердости: измеряет диагонали отпечатка и трещины, "
-                                "пересчитывает HV и трещиностойкость K1c."))
-        layout.addWidget(QLabel("Пример:"))
+        layout.addWidget(self._L("О приложении", html=True))
+        layout.addWidget(self._L("Приложение помогает в обработке фото отпечатков "
+                                 "микротвердости: измеряет диагонали отпечатка и трещины, "
+                                 "пересчитывает HV и трещиностойкость K1c."))
+        layout.addWidget(self._L("Пример:"))
         # Раскладка как на сайте (login.html): два фото со стрелкой между ними,
         # крупная стрелка ВНИЗ под вторым фото и таблица значений под ними.
         grid = QGridLayout()
@@ -243,49 +292,54 @@ class LoginDialog(QDialog):
                 tbl.setSpan(r, c, 1, span)
 
         for c, h in enumerate(("d1, мкм", "d2, мкм", "l1, мкм", "l2, мкм", "l3, мкм", "l4, мкм")):
-            _cell(0, c, h, header=True)
+            self._tr_hdr.append((0, c, h))
+            _cell(0, c, t(h), header=True)
         for c, v in enumerate(("31.0", "31.3", "15.9", "10.7", "9.5", "16.4")):
             _cell(1, c, v)
-        _cell(2, 0, "P, кгс", header=True)
-        _cell(2, 1, "E, ГПа", header=True)
-        _cell(2, 2, "HV, кгс/мм²", header=True)
-        _cell(2, 3, "K1c, МПа·м^0.5 (Анстис / Ниихара)", header=True, span=3)
+        for r, c, key in ((2, 0, "P, кгс"), (2, 1, "E, ГПа"), (2, 2, "HV, кгс/мм²"),
+                          (2, 3, "K1c, МПа·м^0.5 (Анстис / Ниихара)")):
+            self._tr_hdr.append((r, c, key))
+        _cell(2, 0, t("P, кгс"), header=True)
+        _cell(2, 1, t("E, ГПа"), header=True)
+        _cell(2, 2, t("HV, кгс/мм²"), header=True)
+        _cell(2, 3, t("K1c, МПа·м^0.5 (Анстис / Ниихара)"), header=True, span=3)
         _cell(3, 0, "1")
         _cell(3, 1, "200")
         _cell(3, 2, "1910.64")
         _cell(3, 3, "3.335 / 3.988", span=3)
         tbl.setFixedHeight(150)
+        self._ex_tbl = tbl   # для живой перестройки заголовков примеров
         # Скролллы выключены: 4 строки помещаются, а полосатая рамка прокрутки
         # давала бы эффект «таблица в окне»
         tbl.setVerticalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         layout.addWidget(tbl)
-        layout.addWidget(QLabel("<b>Вход в систему</b>"))
-        layout.addWidget(QLabel("Сервер"))
+        layout.addWidget(self._L("Вход в систему", html=True))
+        layout.addWidget(self._L("Сервер"))
         self.base_edit = QLineEdit(base_url); layout.addWidget(self.base_edit)
-        layout.addWidget(QLabel("Логин"))
+        layout.addWidget(self._L("Логин"))
         self.user_edit = QLineEdit()
         if resume_user:
             self.user_edit.setText(resume_user)
         layout.addWidget(self.user_edit)
         self.pass_row = QWidget()
         pl = QVBoxLayout(self.pass_row); pl.setContentsMargins(0, 0, 0, 0)
-        pl.addWidget(QLabel("Пароль"))
+        pl.addWidget(self._L("Пароль"))
         prow = QHBoxLayout(); prow.setContentsMargins(0, 0, 0, 0)
         self.pass_edit = QLineEdit(); self.pass_edit.setEchoMode(QLineEdit.Password)
         prow.addWidget(self.pass_edit, stretch=1)
         # Переключение видимости пароля — текстовая кнопка с явным состоянием
         # (эмодзи-глаз 👁 на Windows рисовался неразборчиво, состояние не было видно)
-        self.eye_btn = QPushButton("Показать")
+        self.eye_btn = QPushButton(t("Показать"))
         self.eye_btn.setCheckable(True)
         self.eye_btn.setFixedWidth(92)
-        self.eye_btn.setToolTip("Показать/скрыть вводимый пароль")
+        self.eye_btn.setToolTip(t("Показать/скрыть вводимый пароль"))
         self.eye_btn.toggled.connect(self._toggle_pass_visible)
         prow.addWidget(self.eye_btn)
         pl.addLayout(prow)
         layout.addWidget(self.pass_row)
-        layout.addWidget(QLabel("API-ключ (не обязательно)"))
+        layout.addWidget(self._L("API-ключ (не обязательно)"))
         self.api_edit = QLineEdit()
-        self.api_edit.setPlaceholderText("fra_… — можно вписать сразу; проверим при входе")
+        self.api_edit.setPlaceholderText(t("fra_… — можно вписать сразу; проверим при входе"))
         try:
             saved_key = credentials.load_key() or ""
         except Exception:
@@ -297,16 +351,16 @@ class LoginDialog(QDialog):
         self.applied_key = None   # проверенный ключ — применится сразу, даже без сохранения
         self.code_row = QWidget()
         cl = QVBoxLayout(self.code_row); cl.setContentsMargins(0, 0, 0, 0)
-        cl.addWidget(QLabel("Код из Telegram (6 цифр)"))
+        cl.addWidget(self._L("Код из Telegram (6 цифр)"))
         self.code_edit = QLineEdit(); self.code_edit.setMaxLength(6)
         cl.addWidget(self.code_edit)
         self.code_row.setVisible(False)
         layout.addWidget(self.code_row)
-        self.remember_chk = QCheckBox("Запомнить меня")
+        self.remember_chk = QCheckBox(t("Запомнить меня"))
         self.remember_chk.setChecked(True)
         layout.addWidget(self.remember_chk)
         self.msg = QLabel(""); layout.addWidget(self.msg)
-        self.btn = QPushButton("Войти"); self.btn.clicked.connect(self._go)
+        self.btn = QPushButton(t("Войти")); self.btn.clicked.connect(self._go)
         self.pass_edit.returnPressed.connect(self._go)   # Enter — войти
         self.code_edit.returnPressed.connect(self._go)   # Enter — код 2FA
         layout.addWidget(self.btn)
@@ -314,14 +368,48 @@ class LoginDialog(QDialog):
             # Возобновление после тихого входа: пароль уже принят, спрашиваем только код
             self.pass_row.setVisible(False)
             self.code_row.setVisible(True)
-            self.btn.setText("Подтвердить код")
-            self.msg.setText("Введите код из Telegram — логин и пароль уже приняты.")
+            self.btn.setText(t("Подтвердить код"))
+            self.msg.setText(t("Введите код из Telegram — логин и пароль уже приняты."))
 
     def _toggle_pass_visible(self, on):
         """Показать/скрыть пароль; надпись и жёлтая подсветка — явное состояние."""
         self.pass_edit.setEchoMode(QLineEdit.Normal if on else QLineEdit.Password)
-        self.eye_btn.setText("Скрыть" if on else "Показать")
+        self.eye_btn.setText(t("Скрыть") if on else t("Показать"))
         self.eye_btn.setStyleSheet("background: #ffc107; color: #212529;" if on else "")
+
+    def _L(self, key, html=False):
+        """QLabel, зарегистрированный для живой перестройки языка."""
+        lb = QLabel((f"<b>{t(key)}</b>") if html else t(key))
+        self._tr.append((lb, key, html))
+        return lb
+
+    def _pick_login(self, btn, code):
+        """Клик переключателя в окне входа: живая перестройка БЕЗ перезапуска —
+        введённые логин/пароль/API сохраняются (основная боль юзера: «два раза
+        вводить» после перезапуска)."""
+        if i18n.lang() == code:
+            return
+        i18n.set_lang(code)
+        self._retranslate()
+
+    def _retranslate(self):
+        """Перевести все элементы окна входа на текущий язык."""
+        self.setWindowTitle(f"{t('Вход — Fracture App Desktop')} {APP_BUILD}")
+        for lb, key, html in self._tr:
+            lb.setText((f"<b>{t(key)}</b>") if html else t(key))
+        for r, c, key in getattr(self, "_tr_hdr", []):
+            it = self._ex_tbl.item(r, c)
+            if it is not None:
+                it.setText(t(key))
+        self.api_edit.setPlaceholderText(t("fra_… — можно вписать сразу; проверим при входе"))
+        self.remember_chk.setText(t("Запомнить меня"))
+        self.btn.setText(t("Подтвердить код") if self._stage == "code" else t("Войти"))
+        self.eye_btn.setText(t("Скрыть") if self.eye_btn.isChecked() else t("Показать"))
+        for b in self.findChildren(QPushButton):
+            if b.text() in ("RU", "EN"):
+                on = (b.text() == "RU") == (i18n.lang() == "ru")
+                b.setChecked(on)
+                b.setStyleSheet("font-weight:700;" if on else "")
 
     def _go(self):
         if self._stage == "code":
@@ -353,19 +441,21 @@ class LoginDialog(QDialog):
             if self.remember_chk.isChecked():
                 try:
                     credentials.store_login(self.user_edit.text().strip(), self.pass_edit.text())
-                except Exception:
-                    pass
+                    _startup_log(f"вход: логин '{self.user_edit.text().strip()}' сохранён (запомнить меня)")
+                except Exception as e:
+                    _startup_log(f"вход: НЕ удалось сохранить логин: {e}")
             else:
                 try:
                     credentials.delete_login()
                 except Exception:
                     pass
+                _startup_log("вход: галочка «Запомнить меня» выключена — логин не сохранён")
             if d.get("two_factor_required"):
                 self._stage = "code"
                 self.pass_row.setVisible(False)
                 self.code_row.setVisible(True)
-                self.btn.setText("Подтвердить код")
-                self.msg.setText("Код отправлен в Telegram.")
+                self.btn.setText(t("Подтвердить код"))
+                self.msg.setText(t("Код отправлен в Telegram."))
                 return
         # API-ключ (необязательный): если введён — проверим и сохраним, как в
         # «Настройках» -> «Применить». Ошибочный ключ вход НЕ блокирует.
@@ -378,14 +468,14 @@ class LoginDialog(QDialog):
                 probe.activate_key()
                 probe.me_limits()
             except client_mod.ApiError as e:
-                self.key_warning = f"API-ключ не принят: {e}"
+                self.key_warning = f"{t('API-ключ не принят')}: {e}"
             else:
                 # Ключ принят — он будет применён сразу, даже если сохранение не удастся
                 self.applied_key = key
                 try:
                     credentials.store_key(key)
                 except Exception:
-                    self.key_warning = "Ключ принят, но не сохранён для следующего запуска."
+                    self.key_warning = t("Ключ принят, но не сохранён для следующего запуска.")
         cfg = cfg_mod.load_config()
         cfg["base_url"] = self.base_edit.text().strip()
         cfg["username"] = self.user_edit.text().strip()
@@ -401,31 +491,31 @@ class SessionDialog(QDialog):
         super().__init__(parent)
         self.api = api
         self.session = session
-        self.setWindowTitle("Редактировать сессию" if session else "Новая сессия")
+        self.setWindowTitle(t("Редактировать сессию") if session else t("Новая сессия"))
         self.resize(480, 470)
         lay = QVBoxLayout(self)
-        lay.addWidget(QLabel("Название *"))
+        lay.addWidget(QLabel(t("Название *")))
         self.name_edit = QLineEdit(session.get("name", "") if session else "")
         lay.addWidget(self.name_edit)
-        lay.addWidget(QLabel("Материал / марка стали"))
+        lay.addWidget(QLabel(t("Материал / марка стали")))
         self.material_edit = QLineEdit((session.get("material") or "") if session else "")
         lay.addWidget(self.material_edit)
         row = QHBoxLayout()
-        row.addWidget(QLabel("Нагрузка P (по умолчанию для строк):"))
+        row.addWidget(QLabel(t("Нагрузка P (по умолчанию для строк):")))
         self.p_edit = QLineEdit()
         pv = session.get("p_value") if session else None
         if pv is not None:
             self.p_edit.setText(str(pv))
-        self.p_edit.setPlaceholderText("например 1")
+        self.p_edit.setPlaceholderText(t("например 1"))
         row.addWidget(self.p_edit, stretch=1)
-        row.addWidget(QLabel("Ед.:"))
+        row.addWidget(QLabel(t("Ед.:")))
         self.unit_combo = QComboBox()
         self.unit_combo.addItems(["kgf", "gf", "N"])
         cur = session.get("p_unit") if session else "kgf"
         self.unit_combo.setCurrentText(cur if cur in ("kgf", "gf", "N") else "kgf")
         row.addWidget(self.unit_combo)
         lay.addLayout(row)
-        lay.addWidget(QLabel("Заметки"))
+        lay.addWidget(QLabel(t("Заметки")))
         self.notes_edit = QPlainTextEdit()
         self.notes_edit.setPlainText((session.get("notes") or "") if session else "")
         self.notes_edit.setMaximumHeight(90)
@@ -434,8 +524,8 @@ class SessionDialog(QDialog):
         self.msg.setStyleSheet("color:#dc3545;")
         lay.addWidget(self.msg)
         btns = QHBoxLayout()
-        b = QPushButton("Сохранить"); b.clicked.connect(self._save); btns.addWidget(b)
-        c = QPushButton("Отмена"); c.clicked.connect(self.reject); btns.addWidget(c)
+        b = QPushButton(t("Сохранить")); b.clicked.connect(self._save); btns.addWidget(b)
+        c = QPushButton(t("Отмена")); c.clicked.connect(self.reject); btns.addWidget(c)
         lay.addLayout(btns)
 
     def p_value(self):
@@ -450,7 +540,7 @@ class SessionDialog(QDialog):
     def _save(self):
         name = self.name_edit.text().strip()
         if not name:
-            self.msg.setText("Введите название сессии.")
+            self.msg.setText(t("Введите название сессии."))
             return
         try:
             if self.session:
@@ -486,7 +576,7 @@ class ProfileDialog(QDialog):
 
     def __init__(self, api: client_mod.ApiClient, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Профиль — Fracture App Desktop")
+        self.setWindowTitle(t("Профиль — Fracture App Desktop"))
         self.resize(680, 760)
         self._api = api
         self._me = {}
@@ -494,31 +584,31 @@ class ProfileDialog(QDialog):
         layout = QVBoxLayout(_inner)
         _scroll = QScrollArea(self); _scroll.setWidgetResizable(True); _scroll.setWidget(_inner)
         _outer = QVBoxLayout(self); _outer.addWidget(_scroll)
-        layout.addWidget(QLabel("<b>Данные аккаунта</b>"))
+        layout.addWidget(QLabel(f"<b>{t('Данные аккаунта')}</b>"))
         self.info = QLabel("…"); layout.addWidget(self.info)
         for label, attr in [("ФИО", "full_name"), ("Email", "email"),
                             ("Организация", "organization"), ("Должность", "position")]:
-            layout.addWidget(QLabel(label))
+            layout.addWidget(QLabel(t(label)))
             e = QLineEdit(); e.setProperty("field", attr); layout.addWidget(e)
             setattr(self, "f_" + attr, e)
-        b = QPushButton("Сохранить контактные данные"); b.clicked.connect(self._save_contact)
+        b = QPushButton(t("Сохранить контактные данные")); b.clicked.connect(self._save_contact)
         layout.addWidget(b)
-        layout.addWidget(QLabel("<b>Продвинутый режим</b>"))
-        self.adv_chk = QCheckBox("Продвинутый пользователь (режим Б: анализ с масками)")
+        layout.addWidget(QLabel(f"<b>{t('Продвинутый режим')}</b>"))
+        self.adv_chk = QCheckBox(t("Продвинутый пользователь (режим Б: анализ с масками)"))
         layout.addWidget(self.adv_chk)
-        layout.addWidget(QLabel("<b>Формулы трещиностойкости K1c</b>"))
+        layout.addWidget(QLabel(f"<b>{t('Формулы трещиностойкости K1c')}</b>"))
         self.k1c_checks = {}
         for title, keys in self.K1C_GROUPS:
-            layout.addWidget(QLabel(f"— {title} —"))
+            layout.addWidget(QLabel(f"— {t(title)} —"))
             for k in keys:
                 c = QCheckBox(f"{self.K1C_NAMES[k]} ({k})")
                 layout.addWidget(c)
                 self.k1c_checks[k] = c
-        b = QPushButton("Сохранить режим и формулы"); b.clicked.connect(self._save_settings)
+        b = QPushButton(t("Сохранить режим и формулы")); b.clicked.connect(self._save_settings)
         layout.addWidget(b)
-        layout.addWidget(QLabel("<b>Лимиты</b>"))
+        layout.addWidget(QLabel(f"<b>{t('Лимиты')}</b>"))
         self.limits_lbl = QLabel("…"); layout.addWidget(self.limits_lbl)
-        b = QPushButton("Обновить лимиты"); b.clicked.connect(self._load_limits)
+        b = QPushButton(t("Обновить лимиты")); b.clicked.connect(self._load_limits)
         layout.addWidget(b)
         layout.addWidget(QLabel("<b>Язык / Language</b>"))
         from PySide6.QtWidgets import QComboBox
@@ -526,25 +616,29 @@ class ProfileDialog(QDialog):
         self.lang_combo.addItems(["Русский (ru)", "English (en)"])
         self.lang_combo.currentIndexChanged.connect(self._on_language)
         layout.addWidget(self.lang_combo)
-        layout.addWidget(QLabel("<b>Смена пароля</b>"))
+        layout.addWidget(QLabel(f"<b>{t('Смена пароля')}</b>"))
         self.pw_old = QLineEdit(); self.pw_old.setEchoMode(QLineEdit.Password)
+        self.pw_old.setPlaceholderText(t("Старый пароль"))
         layout.addWidget(self.pw_old)
         self.pw_new = QLineEdit(); self.pw_new.setEchoMode(QLineEdit.Password)
+        self.pw_new.setPlaceholderText(t("Новый пароль"))
         layout.addWidget(self.pw_new)
         self.pw_new2 = QLineEdit(); self.pw_new2.setEchoMode(QLineEdit.Password)
+        self.pw_new2.setPlaceholderText(t("Повторите новый пароль"))
         layout.addWidget(self.pw_new2)
-        b = QPushButton("Сменить пароль"); b.clicked.connect(self._change_password)
+        b = QPushButton(t("Сменить пароль")); b.clicked.connect(self._change_password)
         layout.addWidget(b)
-        layout.addWidget(QLabel("<b>API-ключ</b>"))
+        layout.addWidget(QLabel(f"<b>{t('API-ключ')}</b>"))
         self.key_edit = QLineEdit(); self.key_edit.setEchoMode(QLineEdit.Password)
+        self.key_edit.setPlaceholderText(t("fra_… — вставьте ключ из профиля сайта"))
         try:
             self.key_edit.setText(credentials.load_key() or "")
         except Exception:
             pass
         layout.addWidget(self.key_edit)
-        b = QPushButton("Применить"); b.clicked.connect(self._save_api)
+        b = QPushButton(t("Применить")); b.clicked.connect(self._save_api)
         layout.addWidget(b)
-        out = QPushButton("Выйти"); out.clicked.connect(self._logout)
+        out = QPushButton(t("Выйти")); out.clicked.connect(self._logout)
         layout.addWidget(out)
         self.msg = QLabel(""); layout.addWidget(self.msg)
         self._load()
@@ -555,9 +649,9 @@ class ProfileDialog(QDialog):
         except client_mod.ApiError as e:
             self.msg.setText(str(e)); return
         m = self._me
-        self.info.setText(
-            f"Логин: {m.get('username', '')}   Роль: {m.get('role', '')}   "
-            f"Статус: {m.get('status', '')}   Зарегистрирован: {m.get('created_at', '—')}")
+        self.info.setText(t("Логин: {u}   Роль: {r}   Статус: {s}   Зарегистрирован: {d}",
+                            u=m.get("username", ""), r=m.get("role", ""),
+                            s=m.get("status", ""), d=m.get("created_at", "—")))
         self.f_full_name.setText(m.get("full_name") or "")
         self.f_email.setText(m.get("email") or "")
         self.f_organization.setText(m.get("organization") or "")
@@ -566,16 +660,18 @@ class ProfileDialog(QDialog):
         selected = set(m.get("k1c_formulas") or ["anstis", "niihara"])
         for k, c in self.k1c_checks.items():
             c.setChecked(k in selected)
+        self.lang_combo.blockSignals(True)   # программная установка — не триггерить _on_language
         self.lang_combo.setCurrentIndex(1 if m.get("language") == "en" else 0)
+        self.lang_combo.blockSignals(False)
         self._load_limits()
 
     def _load_limits(self):
         try:
             d = self._api.me_limits()
-            self.limits_lbl.setText(
-                f"Фото за сегодня: {d.get('photos_today')} / {d.get('daily_limit')}   "
-                f"Параллельные анализы: {d.get('parallel_now')} / {d.get('parallel_max')}   "
-                f"Пачка: ≤ {d.get('batch_max')} файлов")
+            self.limits_lbl.setText(t("Фото за сегодня: {a} / {b}   Параллельные анализы: {c} / {d}   Пачка: ≤ {e} файлов",
+                                      a=d.get("photos_today"), b=d.get("daily_limit"),
+                                      c=d.get("parallel_now"), d=d.get("parallel_max"),
+                                      e=d.get("batch_max")))
         except client_mod.ApiError as e:
             self.limits_lbl.setText(str(e))
 
@@ -583,7 +679,7 @@ class ProfileDialog(QDialog):
         try:
             self._api.update_profile(self.f_full_name.text(), self.f_email.text(),
                                      self.f_organization.text(), self.f_position.text())
-            self.msg.setText("Контактные данные сохранены.")
+            self.msg.setText(t("Контактные данные сохранены."))
         except client_mod.ApiError as e:
             self.msg.setText(str(e))
 
@@ -591,7 +687,7 @@ class ProfileDialog(QDialog):
         try:
             self._api.set_settings(self.adv_chk.isChecked(),
                                   [k for k, c in self.k1c_checks.items() if c.isChecked()])
-            self.msg.setText("Сохранено.")
+            self.msg.setText(t("Сохранено."))
             # Закрыть диалог — open_settings перезагрузит таблицу с новыми
             # формулами. Без этого «сохранено», но колонки не меняются, пока
             # диалог открыт (жалоба: «нажал сохранить — колонки не появились»).
@@ -601,25 +697,30 @@ class ProfileDialog(QDialog):
             self.msg.setText(str(e))
 
     def _on_language(self, idx):
+        """Язык профиля = язык ПРИЛОЖЕНИЯ + языка САЙТА (раньше только сайт —
+        отсюда вопрос юзера «смысл кнопки?»). Перестройка главного окна —
+        после закрытия профиля (open_settings сравнивает _build_lang)."""
+        code = "en" if idx == 1 else "ru"
         try:
-            self._api.set_language("en" if idx == 1 else "ru")
-            self.msg.setText("Язык сохранён (применится на сайте и в следующем запуске).")
-        except client_mod.ApiError as e:
-            self.msg.setText(str(e))
+            self._api.set_language(code)
+        except client_mod.ApiError:
+            pass
+        i18n.set_lang(code)
+        self.msg.setText(t("Язык сохранён. Главное окно перестроится после закрытия профиля."))
 
     def _change_password(self):
         if self.pw_new.text() != self.pw_new2.text():
-            self.msg.setText("Новые пароли не совпадают."); return
+            self.msg.setText(t("Новые пароли не совпадают.")); return
         try:
             self._api.change_password(self.pw_old.text(), self.pw_new.text())
-            self.msg.setText("Пароль изменён. Все сессии на других устройствах отозваны.")
+            self.msg.setText(t("Пароль изменён. Все сессии на других устройствах отозваны."))
         except client_mod.ApiError as e:
             self.msg.setText(str(e))
 
     def _save_api(self):
         key = self.key_edit.text().strip()
         if not key:
-            self.msg.setText("Введите API-ключ."); return
+            self.msg.setText(t("Введите API-ключ.")); return
         api = client_mod.ApiClient(self._api.base_url, self._api.device_id, self._api.fingerprint)
         api.set_key(key)
         try:
@@ -630,7 +731,7 @@ class ProfileDialog(QDialog):
         try:
             credentials.store_key(key)
         except Exception:
-            self.msg.setText("Ключ применён, но не сохранён для следующего запуска.")
+            self.msg.setText(t("Ключ применён, но не сохранён для следующего запуска."))
         self._api.set_key(key)
         self.accept()
 
@@ -742,14 +843,14 @@ class ImagePreviewDialog(QDialog):
 
     def __init__(self, pix: QPixmap, title: str = "", parent=None):
         super().__init__(parent)
-        self.setWindowTitle(title or "Фото")
+        self.setWindowTitle(title or t("Фото"))
         self.resize(960, 760)
         lay = QVBoxLayout(self)
         top = QHBoxLayout()
         self.view = ZoomPixmapWidget(pix)
-        top.addWidget(QLabel("Лупа:"))
+        top.addWidget(QLabel(t("Лупа:")))
         for text, slot in [("🔍−", lambda: self.view.zoom_at(1 / 1.25)),
-                           ("⛶ Вписать", self.view._refit),
+                           (t("⛶ Вписать"), self.view._refit),
                            ("100%", lambda: self.view.zoom_to(1.0)),
                            ("🔍+", lambda: self.view.zoom_at(1.25))]:
             b = QPushButton(text)
@@ -760,13 +861,13 @@ class ImagePreviewDialog(QDialog):
         self.zoom_lbl.setMinimumWidth(44)
         top.addWidget(self.zoom_lbl)
         top.addStretch(1)
-        close = QPushButton("✕ Закрыть")
+        close = QPushButton(t("✕ Закрыть"))
         close.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         close.clicked.connect(self.accept)
         top.addWidget(close)
         lay.addLayout(top)
         lay.addWidget(self.view, stretch=1)
-        hint = QLabel("Колесо — приближение к центру кадра; перетаскивание — сдвиг фото; Esc — закрыть")
+        hint = QLabel(t("Колесо — приближение к центру кадра; перетаскивание — сдвиг фото; Esc — закрыть"))
         hint.setStyleSheet("color:#6c757d;")
         lay.addWidget(hint)
         self.view.changed.connect(self._sync_zoom_lbl)
@@ -810,14 +911,14 @@ class DetailsDialog(QDialog):
         super().__init__(parent)
         self.api = api
         self.row = row
-        self.setWindowTitle("Подробнее")
+        self.setWindowTitle(t("Подробнее"))
         self.resize(1000, 800)
         layout = QVBoxLayout(self)
         title = QLabel(f"📄 {row.get('filename', '')}")
         title.setStyleSheet("font-size:16px; font-weight:800;")
         title.setWordWrap(True)
         layout.addWidget(title)
-        sub = QLabel(f"sample_id: {row.get('sample_id') or '—'}   •   клик по фото — увеличить с лупой")
+        sub = QLabel(f"sample_id: {row.get('sample_id') or '—'}   •   {t('клик по фото — увеличить с лупой')}")
         sub.setStyleSheet("color:#6c757d; font-size:0.9em;")
         layout.addWidget(sub)
         grid = QGridLayout()
@@ -827,7 +928,7 @@ class DetailsDialog(QDialog):
         for idx, (cap, key, img_type, color) in enumerate(self.PANELS):
             cell = QVBoxLayout()
             cell.setSpacing(4)
-            cap_lbl = QLabel(cap)
+            cap_lbl = QLabel(t(cap))
             cap_lbl.setAlignment(Qt.AlignCenter)
             cap_lbl.setStyleSheet(f"color:{color}; font-weight:700; font-size:12.5px;")
             cell.addWidget(cap_lbl)
@@ -859,7 +960,7 @@ class DetailsDialog(QDialog):
         if ocr is None:
             ocr = self.row.get("ocr_text")
         if self._ocr_lbl is not None and ocr is not None and str(ocr) != "":
-            self._ocr_lbl.setText(f"Распознано: {ocr} µm")
+            self._ocr_lbl.setText(t("Распознано: {ocr} µm", ocr=ocr))
 
     def _load_one(self, key, img_type, prev, anns):
         lbl = self._lbls[key]
@@ -897,12 +998,12 @@ class DetailsDialog(QDialog):
             lbl.setPixmap(pix.scaled(292, 292, Qt.KeepAspectRatio, Qt.SmoothTransformation))
         except Exception:
             lbl._full = None
-            lbl.setText("не удалось загрузить")
+            lbl.setText(t("не удалось загрузить"))
 
     def _zoom_in(self, lbl):
         pix = getattr(lbl, "_full", None)
         if pix is not None and not pix.isNull():
-            ImagePreviewDialog(pix, f"Подробнее — {self.row.get('filename', '')}", self).exec()
+            ImagePreviewDialog(pix, t("Подробнее — {name}", name=self.row.get("filename", "")), self).exec()
 
 
 class MainWindow(QWidget):
@@ -916,6 +1017,7 @@ class MainWindow(QWidget):
     def __init__(self, api: client_mod.ApiClient):
         super().__init__()
         self.api = api
+        self._build_lang = i18n.lang()   # язык при постройке — для сравнения после профиля
         # Формулы K1c из профиля /api/me (дефолт — как на сайте: Anstis + Niihara)
         self._formulas = list(calculator.DEFAULT_K1C_FORMULAS)
         self.COLS = list(MainWindow.BASE_COLS) + self._k1c_headers()   # экземпляр: заголовок «P» зависит от единиц
@@ -970,8 +1072,8 @@ class MainWindow(QWidget):
         bl.addWidget(title)
         bar.addWidget(brand)
         compact = "QPushButton { padding: 5px 10px; font-size: 9.5pt; }"
-        for text, path in [("Приложение", None), ("🎨 Дорисовка", "/retouch"),
-                           ("❓ Помощь", "/help")]:
+        for text, path in [(t("Приложение"), None), (t("🎨 Дорисовка"), "/retouch"),
+                           (t("❓ Помощь"), "/help")]:
             b = QPushButton(text)
             b.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)  # ширина — по содержимому
             b.setStyleSheet(compact)
@@ -989,7 +1091,36 @@ class MainWindow(QWidget):
         user_btn.setSizePolicy(QSizePolicy.Fixed, QSizePolicy.Fixed)
         user_btn.setStyleSheet(compact)
         user_btn.clicked.connect(self.open_settings); bar.addWidget(user_btn)
+        # Переключатель языка 🌐 RU|EN — правый край шапки (заказ 2026-12-29);
+        # живая смена: перестройка окна на месте, без перезапуска процесса
+        bar.addLayout(_lang_switcher(on_pick=self._pick_main))
         return bar
+
+    def _pick_main(self, btn, code):
+        """Живая смена языка на главной странице: перестроить окно НА МЕСТЕ —
+        новый экземпляр MainWindow с тем же api показывается, старый закрывается.
+        Перезапуск процесса НЕ используется (onefile + os.execv = TLS-краш).
+        Данные на сервере: новое окно само перезагрузит сессии и таблицу в фоне;
+        выделение строки и прокрутка не сохраняются."""
+        if i18n.lang() == code:
+            return
+        i18n.set_lang(code)
+        self._rebuild_window()
+
+    def _rebuild_window(self):
+        """Перестроить главное окно на месте. Если перестройка не удалась —
+        ЗАКРЫТЬ окно (заказ юзера -21: «если само не может открыться, пусть
+        хотя бы закрывается само»): старый UI на неверном языке бесполезен."""
+        global MAIN_WINDOW
+        try:
+            new_w = MainWindow(self.api)
+            MAIN_WINDOW = new_w
+            new_w.show()
+            self.close()
+        except Exception:
+            import traceback
+            _startup_log("язык: перестройка окна не удалась:\n" + traceback.format_exc()[-800:])
+            self.close()
 
     def open_help(self):
         from help_dialog import HelpDialog
@@ -1006,8 +1137,10 @@ class MainWindow(QWidget):
             RetouchDialog(self.api, sid or "", self).exec()
         except Exception:
             import traceback
-            QMessageBox.critical(self, "Дорисовка",
-                                 "Не удалось открыть дорисовку:\n" + traceback.format_exc()[-1200:])
+            _startup_log("дорисовка: не открылась:\n" + traceback.format_exc()[-1200:])
+            QMessageBox.critical(self, t("Дорисовка"),
+                                 t("Не удалось открыть дорисовку. Повторите запрос; "
+                                   "если ошибка повторяется — напишите в поддержку: hv_k1c@bk.ru"))
 
     def open_web(self, path: str):
         import webbrowser
@@ -1025,15 +1158,15 @@ class MainWindow(QWidget):
     def _left_panel(self) -> QWidget:
         panel = QWidget()
         layout = QVBoxLayout(panel)
-        layout.addWidget(QLabel("Сессии"))
+        layout.addWidget(QLabel(t("Сессии")))
         self.session_list = QListWidget()
         self.session_list.currentRowChanged.connect(self._on_session_selected)
         layout.addWidget(self.session_list)
-        b = QPushButton("+ Новая сессия"); b.clicked.connect(self.new_session)
+        b = QPushButton(t("+ Новая сессия")); b.clicked.connect(self.new_session)
         layout.addWidget(b)
         row_btns = QHBoxLayout()
-        b = QPushButton("Изменить"); b.clicked.connect(self.edit_session); row_btns.addWidget(b)
-        b = QPushButton("Удалить"); b.clicked.connect(self.delete_session); row_btns.addWidget(b)
+        b = QPushButton(t("Изменить")); b.clicked.connect(self.edit_session); row_btns.addWidget(b)
+        b = QPushButton(t("Удалить")); b.clicked.connect(self.delete_session); row_btns.addWidget(b)
         layout.addLayout(row_btns)
         layout.addStretch(1)
         return panel
@@ -1043,27 +1176,27 @@ class MainWindow(QWidget):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         top = QHBoxLayout()
-        b = QPushButton("📁 Добавить фото"); b.clicked.connect(self.add_files)
+        b = QPushButton(t("📁 Добавить фото")); b.clicked.connect(self.add_files)
         top.addWidget(b)
-        b = QPushButton("Выбрать все"); b.clicked.connect(self._toggle_all)
+        b = QPushButton(t("Выбрать все")); b.clicked.connect(self._toggle_all)
         top.addWidget(b)
-        b = QPushButton("Загрузить маски"); b.clicked.connect(self.add_masks)
+        b = QPushButton(t("Загрузить маски")); b.clicked.connect(self.add_masks)
         top.addWidget(b)
         from PySide6.QtWidgets import QComboBox
         self.export_fmt = QComboBox()
         self.export_fmt.addItems(["xlsx_values", "xlsx_formulas", "csv", "txt"])
         top.addWidget(self.export_fmt)
-        b = QPushButton("Экспорт (сервер)"); b.clicked.connect(self.export)
+        b = QPushButton(t("Экспорт (сервер)")); b.clicked.connect(self.export)
         top.addWidget(b)
-        top.addWidget(QLabel("Перетаскивайте фото сюда — анализ запускается сразу."))
+        top.addWidget(QLabel(t("Перетаскивайте фото сюда — анализ запускается сразу.")))
         layout.addLayout(top)
         # Полоса неудачных файлов: видна только когда есть что повторить
         self.failed_bar = QWidget()
         fb = QHBoxLayout(self.failed_bar)
-        fb.addWidget(QLabel("Не удалось:"))
+        fb.addWidget(QLabel(t("Не удалось:")))
         self.failed_list = QLabel("—"); self.failed_list.setWordWrap(True)
         fb.addWidget(self.failed_list, stretch=1)
-        b = QPushButton("Повторить"); b.clicked.connect(self.retry_failed)
+        b = QPushButton(t("Повторить")); b.clicked.connect(self.retry_failed)
         fb.addWidget(b)
         self.failed_bar.setVisible(False)
         layout.addWidget(self.failed_bar)
@@ -1077,7 +1210,7 @@ class MainWindow(QWidget):
         self.p_unit_combo = QComboBox(); self.p_unit_combo.addItems(["gf", "kgf", "N"])
         self.p_unit_combo.setCurrentIndex(1)  # kgf
         params.addWidget(self.p_unit_combo)
-        params.addWidget(QLabel("E, ГПа:"))
+        params.addWidget(QLabel(t("E, ГПа:")))
         self.e_default = QSpinBox(); self.e_default.setMaximum(10000); self.e_default.setValue(200)
         self.e_default.setMinimumWidth(140); self.e_default.setMinimumHeight(32)
         self.e_default.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -1086,10 +1219,10 @@ class MainWindow(QWidget):
         layout.addLayout(params)
         self.status = QLabel("")
         if not getattr(self.api, "_key", None):
-            self.status.setText("API-ключ не настроен — подключите API в профиле.")
+            self.status.setText(t("API-ключ не настроен — подключите API в профиле."))
         layout.addWidget(self.status)
         self.table = QTableWidget(0, len(self.COLS))
-        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.setHorizontalHeaderLabels([t(c) for c in self.COLS])
         self.table.horizontalHeader().setSortIndicatorShown(False)
         self.table.horizontalHeader().sectionClicked.connect(self._sort_by_col)
         self._sort_col = None
@@ -1110,7 +1243,7 @@ class MainWindow(QWidget):
         self.COLS[3] = f"P ({names.get(unit, unit)})"
         it = self.table.horizontalHeaderItem(3)
         if it is not None:
-            it.setText(self.COLS[3])
+            it.setText(t(self.COLS[3]))
         for r in self.rows:
             r["unit"] = unit
         for i in range(len(self.rows)):
@@ -1123,12 +1256,12 @@ class MainWindow(QWidget):
         panel = QWidget()
         layout = QVBoxLayout(panel)
         layout.addWidget(QLabel("Annotated"))
-        self.preview = QLabel("Выберите строку — здесь будет annotated (overlay).")
+        self.preview = QLabel(t("Выберите строку — здесь будет annotated (overlay)."))
         self.preview.setFixedHeight(220); self.preview.setAlignment(Qt.AlignCenter)
         layout.addWidget(self.preview)
-        self.photo_btns = WrapButtons([("Подробнее", self.show_details),
-                                       ("🎨 Дорисовка", self.retouch_selected),
-                                       ("🗑 Удалить", self.trash_selected)])
+        self.photo_btns = WrapButtons([(t("Подробнее"), self.show_details),
+                                       (t("🎨 Дорисовка"), self.retouch_selected),
+                                       (t("🗑 Удалить"), self.trash_selected)])
         layout.addWidget(self.photo_btns)
         layout.addStretch(1)
         return panel
@@ -1136,71 +1269,79 @@ class MainWindow(QWidget):
     def _selected_row(self, what):
         row = self.table.currentRow()
         if row < 0 or row >= len(self.rows):
-            QMessageBox.information(self, what, "Выберите строку таблицы.")
+            QMessageBox.information(self, what, t("Выберите строку таблицы."))
             return None, -1
         return self.rows[row], row
 
     def retouch_selected(self):
         """«Дорисовка» под фото — открывает дорисовку именно этого изображения."""
-        r, _ = self._selected_row("Дорисовка")
+        r, _ = self._selected_row(t("Дорисовка"))
         if r is None:
             return
         sid = r.get("sample_id")
         if not sid:
-            QMessageBox.information(self, "Дорисовка",
-                                    "У образца нет sample_id — дорисовка недоступна."); return
+            QMessageBox.information(self, t("Дорисовка"),
+                                    t("У образца нет sample_id — дорисовка недоступна.")); return
         from retouch import RetouchDialog
         try:
             RetouchDialog(self.api, sid, self).exec()
         except Exception:
             import traceback
-            QMessageBox.critical(self, "Дорисовка",
-                                 "Не удалось открыть дорисовку:\n" + traceback.format_exc()[-1200:])
+            _startup_log("дорисовка: не открылась:\n" + traceback.format_exc()[-1200:])
+            QMessageBox.critical(self, t("Дорисовка"),
+                                 t("Не удалось открыть дорисовку. Повторите запрос; "
+                                   "если ошибка повторяется — напишите в поддержку: hv_k1c@bk.ru"))
 
     def trash_selected(self):
         """«Удалить» под фото — убирает выбранный образец в корзину (как trashSample на сайте)."""
-        r, row = self._selected_row("Удалить")
+        r, row = self._selected_row(t("Удалить"))
         if r is None:
             return
         sid = r.get("sample_id")
         if not sid:
-            QMessageBox.information(self, "Удалить",
-                                    "У образца нет sample_id — удаление недоступно."); return
-        if QMessageBox.question(self, "Удалить фото",
-                                f"Удалить «{r.get('filename', '')}» в корзину?") != QMessageBox.Yes:
+            QMessageBox.information(self, t("Удалить"),
+                                    t("У образца нет sample_id — удаление недоступно.")); return
+        if QMessageBox.question(self, t("Удалить фото"),
+                                t("Удалить «{f}» в корзину?", f=r.get("filename", ""))) != QMessageBox.Yes:
             return
         try:
             self.api.trash_sample(sid)
         except client_mod.ApiError as e:
-            QMessageBox.critical(self, "Удалить", str(e)); return
+            QMessageBox.critical(self, t("Удалить"), str(e)); return
         self.rows.pop(row)
         self._render()
-        self.preview.setText("Выберите строку — здесь будет annotated (overlay).")
-        self.status.setText("Фото удалено в корзину.")
+        self.preview.setText(t("Выберите строку — здесь будет annotated (overlay)."))
+        self.status.setText(t("Фото удалено в корзину."))
 
     def show_details(self):
         row = self.table.currentRow()
         if row < 0 or row >= len(self.rows):
-            QMessageBox.information(self, "Подробнее", "Выберите строку таблицы.")
+            QMessageBox.information(self, t("Подробнее"), t("Выберите строку таблицы."))
             return
         dlg = DetailsDialog(self.api, self.rows[row], self)
         dlg.exec()
 
     def open_settings(self):
         dlg = ProfileDialog(self.api, self)
-        if dlg.exec() == QDialog.Accepted:
+        result = dlg.exec()
+        # Смена языка в профиле (комбо) — живая перестройка окна НЕЗАВИСИМО от
+        # Accepted/Cancelled: язык уже сохранён в config и на сервере
+        if i18n.lang() != getattr(self, "_build_lang", i18n.lang()):
+            self._rebuild_window()
+            return
+        if result == QDialog.Accepted:
             if getattr(self.api, "_key", None):
-                self.status.setText("API подключён.")
+                self.status.setText(t("API подключён."))
                 self.load_sessions()
                 self._reload_formulas()   # формулы K1c — сразу в таблицу (жалоба: «ничего не поменялось»)
             else:
-                self.status.setText("API-ключ не настроен — подключите API в профиле.")
+                self.status.setText(t("API-ключ не настроен — подключите API в профиле."))
 
     # --- сессии (с сайта, при первом включении подгружаются) ---
     def load_sessions(self):
         """Сессии грузим В ФОНЕ: сетевой запрос не должен висеть на GUI-потоке
         (при VPN/медленном сервере окно раньше подвисало на таймауте)."""
-        self.status.setText("Загрузка сессий…")
+        self.status.setText(t("Загрузка сессий…"))
         self._bg(self.api.list_sessions, self._sessions_loaded, self._sessions_failed)
 
     def _bg(self, fn, on_done, on_fail=None):
@@ -1227,8 +1368,8 @@ class MainWindow(QWidget):
 
     def _sessions_failed(self, err):
         self.session_list.clear()
-        self.session_list.addItem("API не подключён — подключите API в профиле.")
-        self.status.setText(f"Сессии не загружены: {err}")
+        self.session_list.addItem(t("API не подключён — подключите API в профиле."))
+        self.status.setText(t("Сессии не загружены: {err}", err=err))
 
     def _on_session_selected(self, row):
         if row >= 0 and hasattr(self, "sessions") and row < len(self.sessions):
@@ -1244,13 +1385,13 @@ class MainWindow(QWidget):
         Загрузка в фоне; результат применяется только для последнего клика."""
         self._samples_token = getattr(self, "_samples_token", 0) + 1
         token = self._samples_token
-        self.status.setText("Загрузка образцов сессии…")
+        self.status.setText(t("Загрузка образцов сессии…"))
         self._bg(lambda: self.api.list_samples(session_id=session_id),
                  lambda samples: self._session_samples_loaded(token, samples),
                  self._session_samples_failed)
 
     def _session_samples_failed(self, err):
-        self.status.setText(f"Не удалось загрузить образцы сессии: {err}")
+        self.status.setText(t("Не удалось загрузить образцы сессии: {err}", err=err))
 
     def _session_samples_loaded(self, token, samples):
         if token != getattr(self, "_samples_token", 0):
@@ -1275,7 +1416,7 @@ class MainWindow(QWidget):
             if r.get("session_seq") is None:
                 r["session_seq"] = i + 1
         self._render()
-        self.status.setText(f"Сессия: {len(self.rows)} образцов.")
+        self.status.setText(t("Сессия: {n} образцов.", n=len(self.rows)))
 
     def new_session(self):
         dlg = SessionDialog(self.api, None, self)
@@ -1303,14 +1444,14 @@ class MainWindow(QWidget):
         row = self.session_list.currentRow()
         if row < 0 or row >= len(getattr(self, "sessions", [])):
             return
-        if QMessageBox.question(self, "Удалить сессию",
-                                f"Удалить сессию «{self.sessions[row].get('name')}» (только пустые)?") != QMessageBox.Yes:
+        if QMessageBox.question(self, t("Удалить сессию"),
+                                t("Удалить сессию «{name}» (только пустые)?", name=self.sessions[row].get("name"))) != QMessageBox.Yes:
             return
         try:
             self.api.delete_session(self.sessions[row]["id"])
             self.load_sessions()
         except client_mod.ApiError as e:
-            QMessageBox.critical(self, "Сессия", str(e))
+            QMessageBox.critical(self, t("Сессия"), str(e))
 
     # --- файлы: добавление = сразу анализ; перетаскивание фото в окно ---
     def dragEnterEvent(self, e):
@@ -1353,12 +1494,12 @@ class MainWindow(QWidget):
     def add_masks(self):
         """Продвинутый режим: готовые маски _impression_cracks + _scale_numbers."""
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Маски (пары _impression_cracks / _scale_numbers)", "",
-            "Маски (*.png *.bmp)")
+            self, t("Маски (пары _impression_cracks / _scale_numbers)"), "",
+            t("Маски (*.png *.bmp)"))
         if not paths:
             return
         if not getattr(self.api, "_key", None):
-            self.status.setText("API не подключён — подключите API в профиле.")
+            self.status.setText(t("API не подключён — подключите API в профиле."))
             self._add_failed(paths); return
         session_id = None
         if hasattr(self, "sessions") and self.session_list.currentRow() >= 0:
@@ -1370,16 +1511,16 @@ class MainWindow(QWidget):
 
     def add_files(self):
         paths, _ = QFileDialog.getOpenFileNames(
-            self, "Фото отпечатков", "", "Изображения (*.bmp *.jpg *.jpeg *.png)")
+            self, t("Фото отпечатков"), "", t("Изображения (*.bmp *.jpg *.jpeg *.png)"))
         if paths:
             self._queue_files(paths)
 
     def _queue_files(self, paths):
         if not getattr(self.api, "_key", None):
-            self.status.setText("API не подключён — подключите API в профиле.")
+            self.status.setText(t("API не подключён — подключите API в профиле."))
             self._add_failed(paths)
             return
-        self.status.setText(f"Подготовка к анализу: {len(paths)} фото…")
+        self.status.setText(t("Подготовка к анализу: {n} фото…", n=len(paths)))
         # Лимиты — в фоне: GUI не виснет, даже если сервер отвечает медленно
         self._bg(self.api.me_limits,
                  lambda limits: self._start_analyze(paths, limits),
@@ -1394,7 +1535,7 @@ class MainWindow(QWidget):
         session_id = None
         if hasattr(self, "sessions") and self.session_list.currentRow() >= 0:
             session_id = self.sessions[self.session_list.currentRow()].get("id")
-        self.status.setText(f"Анализ: {len(paths)} фото, пачка ≤ {batch_max}…")
+        self.status.setText(t("Анализ: {n} фото, пачка ≤ {m}…", n=len(paths), m=batch_max))
         self.worker = AnalyzeWorker(self.api, list(paths), batch_max, session_id)
         self.worker.done.connect(self._on_done)
         self.worker.failed.connect(self._on_failed)
@@ -1415,7 +1556,7 @@ class MainWindow(QWidget):
         self._queue_files(paths)
 
     def _on_failed(self, msg):
-        QMessageBox.critical(self, "Ошибка анализа", msg)
+        QMessageBox.critical(self, t("Ошибка анализа"), msg)
 
     def _on_done(self, results, errors):
         for res in results:
@@ -1438,9 +1579,9 @@ class MainWindow(QWidget):
                                "E": float(self.e_default.value())})
             self._fill_calc_cells(len(self.rows) - 1)
         if errors:
-            self.status.setText("Анализ завершён с ошибками: " + "; ".join(errors))
+            self.status.setText(t("Анализ завершён с ошибками: ") + "; ".join(errors))
         else:
-            self.status.setText(f"Готово: {len(results)} фото.")
+            self.status.setText(t("Готово: {n} фото.", n=len(results)))
         self._render()
 
     def _toggle_all(self):
@@ -1534,13 +1675,13 @@ class MainWindow(QWidget):
         self._render()
 
     def _k1c_headers(self):
-        return [f"K1c {calculator.K1C_NAMES[k]} (МПа·м^0.5)" for k in self._formulas]
+        return [t("K1c {name} (МПа·м^0.5)", name=calculator.K1C_NAMES[k]) for k in self._formulas]
 
     def _rebuild_columns(self):
         """Пересобрать заголовки/число колонок под текущий набор формул K1c."""
         self.COLS = list(MainWindow.BASE_COLS) + self._k1c_headers()
         self.table.setColumnCount(len(self.COLS))
-        self.table.setHorizontalHeaderLabels(self.COLS)
+        self.table.setHorizontalHeaderLabels([t(c) for c in self.COLS])
         self._sort_col = None    # индексы колонок изменились — сортировку сбрасываем
         self._sort_desc = False
 
@@ -1567,7 +1708,7 @@ class MainWindow(QWidget):
             it = self.table.horizontalHeaderItem(c)
             if it is None:
                 continue
-            text = self.COLS[c]
+            text = t(self.COLS[c])
             if c == self._sort_col and c not in (0, 3, 4):
                 text += " ▼" if self._sort_desc else " ▲"
             it.setText(text)
@@ -1627,10 +1768,10 @@ class MainWindow(QWidget):
         # Образцы из сессии загружаются без превью: тянем overlay_ai с сервера —
         # В ФОНЕ (сеть не вешает таблицу); результат — только для текущего ряда
         sid = r.get("sample_id")
-        self.preview.setText("Загрузка annotated…")
+        self.preview.setText(t("Загрузка annotated…"))
         self._bg(lambda: self.api.sample_image(sid, "overlay_ai"),
                  lambda data: self._overlay_loaded(row, sid, data),
-                 lambda err: self.preview.setText("Не удалось загрузить annotated."))
+                 lambda err: self.preview.setText(t("Не удалось загрузить annotated.")))
 
     def _overlay_loaded(self, row, sid, data):
         if row < 0 or row >= len(self.rows) or self.rows[row].get("sample_id") != sid:
@@ -1659,10 +1800,10 @@ class MainWindow(QWidget):
         else:
             chosen = [rr for rr in self.rows if rr.get("sample_id")]
             if not chosen:
-                QMessageBox.warning(self, "Нет выбора", "Отметьте галочками строки для экспорта.")
+                QMessageBox.warning(self, t("Нет выбора"), t("Отметьте галочками строки для экспорта."))
                 return
-            resp = QMessageBox.question(self, "Экспорт",
-                                        f"Строки не отмечены. Экспортировать всю таблицу — {len(chosen)} шт.?")
+            resp = QMessageBox.question(self, t("Экспорт"),
+                                        t("Строки не отмечены. Экспортировать всю таблицу — {n} шт.?", n=len(chosen)))
             if resp != QMessageBox.Yes:
                 return
         ids = [rr.get("sample_id") for rr in chosen]
@@ -1684,7 +1825,7 @@ class MainWindow(QWidget):
         suffix = "_formulas" if "formulas" in fmt else ""
         default = (f"{sname}_{date_s}_{len(ids)}строк{suffix}.{ext}" if sname
                    else f"export_{date_s}_{len(ids)}{suffix}.{ext}")
-        path, _ = QFileDialog.getSaveFileName(self, "Экспорт", default, "Все файлы (*.*)")
+        path, _ = QFileDialog.getSaveFileName(self, t("Экспорт"), default, t("Все файлы (*.*)"))
         if not path:
             return
         try:
@@ -1693,10 +1834,16 @@ class MainWindow(QWidget):
             data = self.api.export(ids, fmt=fmt, unit=self.p_unit_combo.currentText(),
                                    rows=payload, session_id=cur_sid)
         except client_mod.ApiError as e:
-            QMessageBox.critical(self, "Экспорт", str(e)); return
-        with open(path, "wb") as fh:
-            fh.write(data)
-        QMessageBox.information(self, "Готово", f"Экспортировано строк: {len(ids)} -> {path}")
+            QMessageBox.critical(self, t("Экспорт"), str(e)); return
+        try:
+            with open(path, "wb") as fh:
+                fh.write(data)
+        except OSError:
+            QMessageBox.critical(self, t("Экспорт"),
+                                 t("Не удалось сохранить файл. Проверьте, что папка не "
+                                   "защищена от записи, и повторите."))
+            return
+        QMessageBox.information(self, t("Готово"), t("Экспортировано строк: {n} -> {path}", n=len(ids), path=path))
 
 
 def _startup_log(line: str) -> None:
@@ -1748,6 +1895,11 @@ def main() -> int:
             _startup_log(f"ключ не загружен; файл key_fallback.txt {'ЕСТЬ' if os.path.isfile(_kp) else 'нет'}")
         except Exception:
             pass
+    try:
+        _sl0 = credentials.load_login()
+        _startup_log(f"сохранённый логин: {'есть (' + str(_sl0.get('username')) + ')' if _sl0 else 'НЕТ'}")
+    except Exception:
+        _startup_log("сохранённый логин: ошибка проверки")
     window = None
     login_reason = ""
     if key:
@@ -1759,9 +1911,10 @@ def main() -> int:
         try:
             api.me_limits()
         except client_mod.ApiError as e:
-            if "отклонён сервером" in str(e):
-                login_reason = ("Сохранённый API-ключ отклонён сервером (ключ отозван "
-                                "или устройство изменилось). Войдите заново.")
+            # EN-альтернатива: в английском режиме сообщение клиента переводится
+            if ("отклонён сервером" in str(e)) or ("rejected by the server" in str(e)):
+                login_reason = t("Сохранённый API-ключ отклонён сервером (ключ отозван "
+                                 "или устройство изменилось). Войдите заново.")
                 _startup_log(f"ключ отклонён: {e}")
             else:
                 window = MainWindow(api)
@@ -1811,7 +1964,7 @@ def main() -> int:
                         api_try.set_key(k)
                     window = MainWindow(api_try)
                     if getattr(dlg, "key_warning", None):
-                        QMessageBox.warning(window, "API-ключ", dlg.key_warning)
+                        QMessageBox.warning(window, t("API-ключ"), dlg.key_warning)
     if window is None:
         # Вход по логину и паролю (API-ключ — в Настройках, кнопка «Применить»).
         dlg = LoginDialog(base_url)
@@ -1831,7 +1984,7 @@ def main() -> int:
             api.set_key(k)
         window = MainWindow(api)
         if getattr(dlg, "key_warning", None):
-            QMessageBox.warning(window, "API-ключ", dlg.key_warning)
+            QMessageBox.warning(window, t("API-ключ"), dlg.key_warning)
     window.show()
     return app.exec()
 

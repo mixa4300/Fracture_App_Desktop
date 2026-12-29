@@ -8,6 +8,8 @@ import os
 
 import requests
 
+from i18n import t
+
 
 class ApiError(Exception):
     pass
@@ -38,92 +40,112 @@ class ApiClient:
             self._session.cookies.set_cookie(
                 create_cookie(name, value, domain="", path="/", secure=False))
 
+    def _net(self, fn, *a, **kw):
+        """Единая точка сетевых вызовов: обрывы соединения (VPN вкл/выкл, сервер
+        лёг, таймаут) и HTTP-ошибки превращаем в ПОНЯТНУЮ ApiError — в диалогах
+        не должно быть traceback'ов и технических текстов (заказ юзера
+        2026-12-29). Полный текст технический — только в логи."""
+        try:
+            return fn(*a, **kw)
+        except requests.exceptions.RequestException as e:
+            resp = getattr(e, "response", None)
+            code = getattr(resp, "status_code", None)
+            if code:
+                raise ApiError(t("Сервер ответил ошибкой (HTTP {code}). Повторите запрос; "
+                                 "если ошибка повторяется — напишите в поддержку: hv_k1c@bk.ru",
+                                 code=code)) from e
+            raise ApiError(t("Ошибка сети — сервер не ответил (соединение прервано). "
+                             "Повторите запрос: возможно, связь пропала случайно. "
+                             "Если ошибка повторяется, попробуйте сменить сеть или "
+                             "переподключиться. Если это не поможет — напишите нам "
+                             "через сайт или в поддержку: hv_k1c@bk.ru")) from e
+
     def login(self, username: str, password: str) -> dict:
-        r = self._session.post(f"{self.base_url}/api/login",
+        r = self._net(self._session.post, f"{self.base_url}/api/login",
                                json={"username": username, "password": password}, timeout=10)
         self._store_session_cookie(r)
         d = r.json()
         # two_factor_required: вызывающий код попросит код и вызовет login_2fa.
         if not d.get("ok") and not d.get("two_factor_required"):
-            raise ApiError(d.get("error") or "Неверное имя или пароль")
+            raise ApiError(d.get("error") or t("Неверное имя или пароль"))
         return d
 
     def login_2fa(self, username: str, code: str) -> dict:
         """Второй шаг входа админа: код из Telegram (сессия — та же cookie)."""
-        r = self._session.post(f"{self.base_url}/api/login/2fa",
+        r = self._net(self._session.post, f"{self.base_url}/api/login/2fa",
                                json={"username": username, "code": code}, timeout=10)
         self._store_session_cookie(r)
         d = r.json()
         if not d.get("ok"):
-            raise ApiError(d.get("error") or "Код неверен")
+            raise ApiError(d.get("error") or t("Код неверен"))
         return d
 
     def change_password(self, old_password: str, new_password: str) -> dict:
-        r = requests.post(f"{self.base_url}/api/me/password", json={
+        r = self._net(requests.post, f"{self.base_url}/api/me/password", json={
             "old_password": old_password, "new_password": new_password},
             headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Смена пароля не удалась (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Смена пароля не удалась (HTTP {code})", code=r.status_code))
         return d
 
     def update_session(self, session_id: int, name: str, material: str = "",
                        p_value=None, p_unit: str = "kgf", notes: str = "") -> dict:
-        r = requests.post(f"{self.base_url}/api/sessions/{session_id}", json={
+        r = self._net(requests.post, f"{self.base_url}/api/sessions/{session_id}", json={
             "name": name, "material": material, "p_value": p_value,
             "p_unit": p_unit, "notes": notes}, headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Сохранение сессии не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Сохранение сессии не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def preview(self, sample_id: str) -> dict:
         """Превью образца с сервера: {original, cracks, scale, overlay,
         annotated_images: {cracks, scale, scale_crop, overlay}, ocr_text} — base64."""
-        r = requests.get(f"{self.base_url}/api/samples/{sample_id}/preview",
+        r = self._net(requests.get, f"{self.base_url}/api/samples/{sample_id}/preview",
                          headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Превью недоступно (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Превью недоступно (HTTP {code})", code=r.status_code))
         return d
 
     def delete_session(self, session_id: int) -> dict:
-        r = requests.delete(f"{self.base_url}/api/sessions/{session_id}",
+        r = self._net(requests.delete, f"{self.base_url}/api/sessions/{session_id}",
                             headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Удаление сессии не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Удаление сессии не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def metrics(self, sample_id: str) -> dict:
-        r = requests.get(f"{self.base_url}/api/samples/{sample_id}/metrics",
+        r = self._net(requests.get, f"{self.base_url}/api/samples/{sample_id}/metrics",
                          headers=self._headers(), timeout=10)
-        r.raise_for_status()
+        self._net(r.raise_for_status)
         return r.json()
 
     def trash_sample(self, sample_id: str) -> dict:
-        r = requests.post(f"{self.base_url}/api/samples/{sample_id}/trash",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/{sample_id}/trash",
                           headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Удаление не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Удаление не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def move_sample(self, sample_id: str, session_id: int) -> dict:
-        r = requests.post(f"{self.base_url}/api/samples/{sample_id}/session",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/{sample_id}/session",
                           json={"session_id": session_id}, headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Перемещение не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Перемещение не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def save_batch_values(self, items: list) -> dict:
         """Автосохранение P/E строк таблицы (samples.p / samples.e на сервере)."""
-        r = requests.post(f"{self.base_url}/api/samples/batch-values",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/batch-values",
                           json={"items": items}, headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Сохранение P/E не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Сохранение P/E не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def analyze_masks(self, paths, session_id=None):
@@ -133,7 +155,7 @@ class ApiClient:
         files = [("files", (os.path.basename(p), open(p, "rb"))) for p in paths]
         data = {"session_id": str(session_id)} if session_id else None
         try:
-            r = requests.post(f"{self.base_url}/analyze/masks", files=files, data=data,
+            r = self._net(requests.post, f"{self.base_url}/analyze/masks", files=files, data=data,
                              headers=self._headers(), timeout=300)
             d = r.json()
             if d.get("error"):
@@ -144,46 +166,46 @@ class ApiClient:
                 fh[1].close()
 
     def copy_mask(self, sample_id: str, kind: str, targets: list) -> dict:
-        r = requests.post(f"{self.base_url}/api/samples/{sample_id}/copy-mask",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/{sample_id}/copy-mask",
                          json={"kind": kind, "targets": targets},
                          headers=self._headers(), timeout=120)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Копирование маски не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Копирование маски не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def me(self) -> dict:
-        r = requests.get(f"{self.base_url}/api/me", headers=self._headers(), timeout=10)
+        r = self._net(requests.get, f"{self.base_url}/api/me", headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or not d:
-            raise ApiError(d.get("error") if isinstance(d, dict) else "Профиль недоступен")
+            raise ApiError(d.get("error") if isinstance(d, dict) else t("Профиль недоступен"))
         return d
 
     def update_profile(self, full_name: str, email: str, organization: str, position: str) -> dict:
-        r = requests.post(f"{self.base_url}/api/me/profile", json={
+        r = self._net(requests.post, f"{self.base_url}/api/me/profile", json={
             "full_name": full_name, "email": email,
             "organization": organization, "position": position},
             headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Сохранение не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Сохранение не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def set_settings(self, advanced_user: bool, k1c_formulas=None) -> dict:
-        r = requests.post(f"{self.base_url}/api/me/settings", json={
+        r = self._net(requests.post, f"{self.base_url}/api/me/settings", json={
             "advanced_user": advanced_user, "k1c_formulas": k1c_formulas},
             headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Сохранение не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Сохранение не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def set_language(self, language: str) -> dict:
-        r = requests.post(f"{self.base_url}/api/me/language",
+        r = self._net(requests.post, f"{self.base_url}/api/me/language",
                           json={"language": language}, headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or not d.get("ok"):
-            raise ApiError(d.get("error") or f"Смена языка не удалась (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Смена языка не удалась (HTTP {code})", code=r.status_code))
         return d
 
     def activate_key(self) -> dict:
@@ -191,33 +213,33 @@ class ApiClient:
         сервер ставит device_id + fingerprint_hash и статус «активирован».
         Повторное применение с того же устройства — идемпотентно."""
         if not self._key:
-            raise ApiError("Нет API-ключа.")
-        r = requests.post(f"{self.base_url}/api/keys/activate",
+            raise ApiError(t("Нет API-ключа."))
+        r = self._net(requests.post, f"{self.base_url}/api/keys/activate",
                          headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or not d.get("ok"):
-            raise ApiError(d.get("error") or f"Активация не удалась (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Активация не удалась (HTTP {code})", code=r.status_code))
         return d
 
     def register_device(self, device_name: str = "Fracture Desktop") -> dict:
         """Саморегистрация устройства при активации (cookie-сессия): сервер
         запоминает device_id + fingerprint_hash, сайт потом выдаёт ключи по
         списку устройств — без ручного ввода."""
-        r = self._session.post(f"{self.base_url}/api/devices", json={
+        r = self._net(self._session.post, f"{self.base_url}/api/devices", json={
             "device_id": self.device_id, "device_name": device_name,
             "fingerprint_hash": self.fingerprint}, timeout=10)
         d = r.json()
         if r.status_code != 200 or not d.get("ok"):
-            raise ApiError(d.get("error") or f"Регистрация устройства не удалась (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Регистрация устройства не удалась (HTTP {code})", code=r.status_code))
         return d
 
     def issue_key(self, device_name: str = "Fracture Desktop") -> str:
-        r = self._session.post(f"{self.base_url}/api/keys", json={
+        r = self._net(self._session.post, f"{self.base_url}/api/keys", json={
             "device_id": self.device_id, "device_name": device_name,
             "fingerprint_hash": self.fingerprint}, timeout=10)
         d = r.json()
         if r.status_code != 201 or not d.get("api_key"):
-            raise ApiError(d.get("error") or f"Выдача ключа не удалась (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Выдача ключа не удалась (HTTP {code})", code=r.status_code))
         self._key = d["api_key"]
         return self._key
 
@@ -226,43 +248,43 @@ class ApiClient:
 
     def _headers(self) -> dict:
         if not self._key:
-            raise ApiError("Нет API-ключа: войдите один раз на сайте и создайте ключ.")
+            raise ApiError(t("Нет API-ключа: войдите один раз на сайте и создайте ключ."))
         return {"Authorization": "Bearer " + self._key,
                 "X-Device-Id": self.device_id,
                 "X-Device-Fingerprint": self.fingerprint}
 
     # --- работа по ключу ---
     def me_limits(self) -> dict:
-        r = requests.get(f"{self.base_url}/api/me/limits",
+        r = self._net(requests.get, f"{self.base_url}/api/me/limits",
                          headers=self._headers(), timeout=10)
         if r.status_code == 401:
-            raise ApiError("Ключ отклонён сервером (отозван или чужое устройство). "
-                           "Войдите по паролю и получите новый ключ.")
-        r.raise_for_status()
+            raise ApiError(t("Ключ отклонён сервером (отозван или чужое устройство). "
+                             "Войдите по паролю и получите новый ключ."))
+        self._net(r.raise_for_status)
         return r.json()
 
     def list_samples(self, session_id=None, limit: int = 500) -> list:
         params = {"limit": limit}
         if session_id:
             params["session_id"] = session_id
-        r = requests.get(f"{self.base_url}/api/samples",
+        r = self._net(requests.get, f"{self.base_url}/api/samples",
                          params=params, headers=self._headers(), timeout=60)
-        r.raise_for_status()
+        self._net(r.raise_for_status)
         return r.json()
 
     def list_sessions(self) -> list:
-        r = requests.get(f"{self.base_url}/api/sessions", headers=self._headers(), timeout=10)
-        r.raise_for_status()
+        r = self._net(requests.get, f"{self.base_url}/api/sessions", headers=self._headers(), timeout=10)
+        self._net(r.raise_for_status)
         return r.json()
 
     def create_session(self, name: str, material: str = "", p_value=None, p_unit: str = "kgf",
                        notes: str = "") -> dict:
-        r = requests.post(f"{self.base_url}/api/sessions", json={
+        r = self._net(requests.post, f"{self.base_url}/api/sessions", json={
             "name": name, "material": material, "p_value": p_value,
             "p_unit": p_unit, "notes": notes}, headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Создание сессии не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Создание сессии не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def analyze(self, paths, batch_max: int = 10, session_id=None):
@@ -276,7 +298,7 @@ class ApiClient:
             files = [("files", (os.path.basename(p), open(p, "rb"))) for p in chunk]
             data = {"session_id": str(session_id)} if session_id else None
             try:
-                r = requests.post(f"{self.base_url}/analyze/ai", files=files, data=data,
+                r = self._net(requests.post, f"{self.base_url}/analyze/ai", files=files, data=data,
                                  headers=self._headers(), timeout=300)
                 d = r.json()
                 if d.get("error"):
@@ -289,59 +311,59 @@ class ApiClient:
         return results, errors
 
     def retouch_list(self, limit: int = 300) -> list:
-        r = requests.get(f"{self.base_url}/api/retouch/list",
+        r = self._net(requests.get, f"{self.base_url}/api/retouch/list",
                          params={"limit": limit}, headers=self._headers(), timeout=60)
-        r.raise_for_status()
+        self._net(r.raise_for_status)
         return r.json()
 
     def save_mask(self, sample_id: str, kind: str, png_bytes: bytes) -> dict:
-        r = requests.post(f"{self.base_url}/api/samples/{sample_id}/mask",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/{sample_id}/mask",
                            params={"kind": kind},
                            files={"file": ("mask.png", png_bytes, "image/png")},
                            headers=self._headers(), timeout=60)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Сохранение маски не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Сохранение маски не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def recalc(self, sample_id: str) -> dict:
-        r = requests.post(f"{self.base_url}/api/samples/{sample_id}/recalc",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/{sample_id}/recalc",
                           headers=self._headers(), timeout=60)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Пересчёт не удался (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Пересчёт не удался (HTTP {code})", code=r.status_code))
         return d
 
     def reanalyze(self, sample_id: str) -> dict:
-        r = requests.post(f"{self.base_url}/api/samples/{sample_id}/reanalyze",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/{sample_id}/reanalyze",
                           headers=self._headers(), timeout=300)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Переанализ ИИ не удался (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Переанализ ИИ не удался (HTTP {code})", code=r.status_code))
         return d
 
     def set_ocr(self, sample_id: str, value: float) -> dict:
-        r = requests.post(f"{self.base_url}/api/samples/{sample_id}/ocr",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/{sample_id}/ocr",
                          json={"value": value}, headers=self._headers(), timeout=60)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Сохранение числа шкалы не удалось (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Сохранение числа шкалы не удалось (HTTP {code})", code=r.status_code))
         return d
 
     def send_help(self, text: str) -> dict:
-        r = requests.post(f"{self.base_url}/api/help",
+        r = self._net(requests.post, f"{self.base_url}/api/help",
                           json={"text": text}, headers=self._headers(), timeout=10)
         d = r.json()
         if r.status_code != 200 or d.get("error"):
-            raise ApiError(d.get("error") or f"Отправка не удалась (HTTP {r.status_code})")
+            raise ApiError(d.get("error") or t("Отправка не удалась (HTTP {code})", code=r.status_code))
         return d
 
     def sample_image(self, sample_id: str, kind: str) -> bytes:
         """Полноразмерная картинка образца: original | cracks | scale | overlay_ai
         (эндпоинт /api/samples/{sid}/image, Bearer)."""
-        r = requests.get(f"{self.base_url}/api/samples/{sample_id}/image",
+        r = self._net(requests.get, f"{self.base_url}/api/samples/{sample_id}/image",
                          params={"type": kind}, headers=self._headers(), timeout=60)
-        r.raise_for_status()
+        self._net(r.raise_for_status)
         return r.content
 
     def export(self, sample_ids, fmt: str = "xlsx_values", unit: str = "kgf",
@@ -355,7 +377,7 @@ class ApiClient:
         payload = {"rows": rows, "format": fmt, "unit": unit}
         if session_id is not None:
             payload["session_id"] = session_id
-        r = requests.post(f"{self.base_url}/api/samples/export",
+        r = self._net(requests.post, f"{self.base_url}/api/samples/export",
                           json=payload, headers=self._headers(), timeout=120)
         try:
             d = r.json()
@@ -363,5 +385,5 @@ class ApiClient:
                 raise ApiError(d["error"])
         except ValueError:
             pass  # бинарный ответ (xlsx/csv/txt) — не JSON
-        r.raise_for_status()
+        self._net(r.raise_for_status)
         return r.content

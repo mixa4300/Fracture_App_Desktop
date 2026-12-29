@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QApplication, QCheckBox, QDialog, QHBoxLayout, QL
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
 import client as client_mod
+from i18n import t
 
 
 def _asset_path(name: str) -> str:
@@ -326,7 +327,7 @@ class RetouchCanvas(QWidget):
 class RetouchDialog(QDialog):
     def __init__(self, api: client_mod.ApiClient, sample_id: str = "", parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Дорисовка — Fracture App Desktop")
+        self.setWindowTitle(t("Дорисовка — Fracture App Desktop"))
         self.resize(1200, 760)
         self.api = api
         self.sid = sample_id
@@ -341,12 +342,12 @@ class RetouchDialog(QDialog):
         # Сессии сверху (фильтр), образцы снизу — заказ 2026-12-29
         self._session_ids = []      # индекс строки списка -> session_id / "none" / None(все)
         self._sess_filter = None
-        left.addWidget(QLabel("Сессии"))
+        left.addWidget(QLabel(t("Сессии")))
         self.session_list = QListWidget()
         self.session_list.setMaximumHeight(170)
         self.session_list.currentRowChanged.connect(self._apply_session_filter)
         left.addWidget(self.session_list)
-        left.addWidget(QLabel("Образцы"))
+        left.addWidget(QLabel(t("Образцы")))
         # Список с сортировкой: клик по заголовку «№»/«Название» (колонка «Сессия»
         # убрана — сессии теперь отдельным списком сверху)
         self.list = QTableWidget(0, 2)
@@ -365,14 +366,14 @@ class RetouchDialog(QDialog):
         right.addWidget(self.canvas, stretch=1)
         # 1) Над фото + прозрачность
         top = QHBoxLayout()
-        self.overlay_chk = QCheckBox("Над фото")
+        self.overlay_chk = QCheckBox(t("Над фото"))
         self.overlay_chk.setChecked(True)
         # «Над фото» — фото снизу + маска поверх (как на сайте); выкл — маска
         # отдельно в полной непрозрачности. Холст обязан перерисоваться (раньше не вызывался).
         self.overlay_chk.toggled.connect(
             lambda on: (setattr(self.canvas, "show_photo", on), self.canvas.update()))
         top.addWidget(self.overlay_chk)
-        top.addWidget(QLabel("Прозрачность маски:"))
+        top.addWidget(QLabel(t("Прозрачность маски:")))
         self.alpha_slider = QSlider(Qt.Horizontal); self.alpha_slider.setRange(10, 100)
         self.alpha_slider.setValue(75)
         self.alpha_label = QLabel("75%")
@@ -385,11 +386,11 @@ class RetouchDialog(QDialog):
         right.addLayout(top)
         # 2) Вкладки (логотип перед ними убран — заказ 2026-12-29: теснил кнопки)
         tabs = QHBoxLayout()
-        self.tab_cracks = QPushButton("Отпечаток и трещины")
+        self.tab_cracks = QPushButton(t("Отпечаток и трещины"))
         self.tab_cracks.setCheckable(True); self.tab_cracks.setChecked(True)
         self.tab_cracks.toggled.connect(lambda on: self._switch_tab("cracks" if on else "scale"))
         tabs.addWidget(self.tab_cracks)
-        self.tab_scale = QPushButton("Шкала и цифры")
+        self.tab_scale = QPushButton(t("Шкала и цифры"))
         self.tab_scale.setCheckable(True); self.tab_scale.setChecked(False)
         self.tab_scale.toggled.connect(lambda on: self._switch_tab("scale" if on else "cracks"))
         tabs.addWidget(self.tab_scale)
@@ -403,27 +404,27 @@ class RetouchDialog(QDialog):
             return lambda checked=False: self._set_tool(tool, btn)
         row3 = QHBoxLayout()
         self.tool_btns = {}
-        for text, tool in [("🧽 Ластик", "eraser"), ("⬠ Перо", "pen"), ("🖐 Рука", "hand")]:
+        for text, tool in [(t("🧽 Ластик"), "eraser"), (t("⬠ Перо"), "pen"), (t("🖐 Рука"), "hand")]:
             b = QPushButton(text)
             b.setCheckable(True)
             b.clicked.connect(_mk_tool(tool, b))
             row3.addWidget(b)
             self.tool_btns[tool] = b
-        b = QPushButton("↩ Шаг назад"); b.clicked.connect(self.canvas.undo); row3.addWidget(b)
-        b = QPushButton("⟲ Сбросить к сохранённому"); b.clicked.connect(self.reset_to_saved); row3.addWidget(b)
+        b = QPushButton(t("↩ Шаг назад")); b.clicked.connect(self.canvas.undo); row3.addWidget(b)
+        b = QPushButton(t("⟲ Сбросить к сохранённому")); b.clicked.connect(self.reset_to_saved); row3.addWidget(b)
         row3.addStretch(1)
         right.addLayout(row3)
         # 4) Кисть (только текущей вкладки), ширина кисти, удалить цвета
         row4 = QHBoxLayout()
-        row4.addWidget(QLabel("Кисть:"))
-        for text, tool in [("🔴 Отпечаток", "brush_red"), ("🟢 Трещины", "brush_green"),
-                           ("🔵 Шкала", "brush_blue"), ("🟡 Цифры", "brush_yellow")]:
+        row4.addWidget(QLabel(t("Кисть:")))
+        for text, tool in [(t("🔴 Отпечаток"), "brush_red"), (t("🟢 Трещины"), "brush_green"),
+                           (t("🔵 Шкала"), "brush_blue"), (t("🟡 Цифры"), "brush_yellow")]:
             b = QPushButton(text)
             b.setCheckable(True)
             b.clicked.connect(_mk_tool(tool, b))
             row4.addWidget(b)
             self.tool_btns[tool] = b
-        row4.addWidget(QLabel("ширина кисти:"))
+        row4.addWidget(QLabel(t("ширина кисти:")))
         self.brush_slider = QSlider(Qt.Horizontal); self.brush_slider.setRange(2, 60)
         self.brush_slider.setValue(8)
         self.brush_label = QLabel("8")
@@ -431,7 +432,7 @@ class RetouchDialog(QDialog):
             lambda v: (setattr(self.canvas, "brush", v), self.brush_label.setText(str(v))))
         row4.addWidget(self.brush_slider)
         row4.addWidget(self.brush_label)
-        row4.addWidget(QLabel("удалить цвет:"))
+        row4.addWidget(QLabel(t("удалить цвет:")))
         self.clear_btns = {}
         def _mk_clear(color):
             return lambda checked=False: self._clear_color(color)
@@ -442,28 +443,28 @@ class RetouchDialog(QDialog):
         right.addLayout(row4)
         # 5) Число под шкалой (значение, определённое ИИ, подставляется при загрузке)
         row5 = QHBoxLayout()
-        row5.addWidget(QLabel("Число под шкалой (мкм):"))
+        row5.addWidget(QLabel(t("Число под шкалой (мкм):")))
         self.ocr_edit = QLineEdit(); row5.addWidget(self.ocr_edit)
-        b = QPushButton("Применить число"); b.clicked.connect(self.apply_ocr); row5.addWidget(b)
+        b = QPushButton(t("Применить число")); b.clicked.connect(self.apply_ocr); row5.addWidget(b)
         row5.addStretch(1)
         right.addLayout(row5)
         # 6) Лупа: −, вписать, 100%, +, процент
         row6 = QHBoxLayout()
-        row6.addWidget(QLabel("Лупа:"))
+        row6.addWidget(QLabel(t("Лупа:")))
         b = QPushButton("🔍−"); b.clicked.connect(lambda: self._zoom(1 / 1.25)); row6.addWidget(b)
-        b = QPushButton("⛶ Вписать")
-        b.setToolTip("Вписать всё изображение в окно: автоматически подобрать масштаб, "
-                     "чтобы фото целиком помещалось в окно")
+        b = QPushButton(t("⛶ Вписать"))
+        b.setToolTip(t("Вписать всё изображение в окно: автоматически подобрать масштаб, "
+                       "чтобы фото целиком помещалось в окно"))
         b.clicked.connect(self._fit_view); row6.addWidget(b)
         b = QPushButton("100%"); b.clicked.connect(lambda: self._zoom_to(1.0)); row6.addWidget(b)
         b = QPushButton("🔍+"); b.clicked.connect(lambda: self._zoom(1.25)); row6.addWidget(b)
         self.zoom_label = QLabel("100%"); row6.addWidget(self.zoom_label)
         row6.addStretch(1)
         right.addLayout(row6)
-        for text, slot in [("Сохранить маску", self.save_mask),
-                           ("Пересчитать (CV)", self.recalc),
-                           ("Переанализировать ИИ", self.reanalyze),
-                           ("📋 Скопировать маску", self.copy_mask)]:
+        for text, slot in [(t("Сохранить маску"), self.save_mask),
+                           (t("Пересчитать (CV)"), self.recalc),
+                           (t("Переанализировать ИИ"), self.reanalyze),
+                           (t("📋 Скопировать маску"), self.copy_mask)]:
             b = QPushButton(text); b.clicked.connect(slot); right.addWidget(b)
         self.msg = QLabel(""); right.addWidget(self.msg)
         layout.addLayout(right)
@@ -519,7 +520,7 @@ class RetouchDialog(QDialog):
         self._session_ids = []
         self.session_list.blockSignals(True)
         self.session_list.clear()
-        self.session_list.addItem(f"Все образцы ({len(getattr(self, 'rows', []))})")
+        self.session_list.addItem(t("Все образцы ({n})", n=len(getattr(self, "rows", []))))
         self._session_ids.append(None)
         groups = {}
         for r in getattr(self, "rows", []):
@@ -536,7 +537,7 @@ class RetouchDialog(QDialog):
             self._session_ids.append(sid)
         n_none = sum(1 for r in getattr(self, "rows", []) if r.get("session_id") is None)
         if n_none:
-            self.session_list.addItem(f"Без сессии ({n_none})")
+            self.session_list.addItem(t("Без сессии ({n})", n=n_none))
             self._session_ids.append("none")
         self.session_list.blockSignals(False)
         self.session_list.setCurrentRow(0)   # «Все» -> фильтр -> отрисовка
@@ -565,7 +566,7 @@ class RetouchDialog(QDialog):
         if not asc:
             rows.reverse()
         self._sorted_rows = rows
-        labels = ["№", "Название"]
+        labels = ["№", t("Название")]
         labels[col] += " ▲" if asc else " ▼"
         self.list.setHorizontalHeaderLabels(labels)
         self.list.blockSignals(True)
@@ -574,7 +575,7 @@ class RetouchDialog(QDialog):
             seq = r.get("session_seq")
             self.list.setItem(i, 0, QTableWidgetItem(str(seq) if seq is not None else str(i + 1)))
             it = QTableWidgetItem(r.get("filename") or r.get("sample_id") or "")
-            it.setToolTip(f"{r.get('sample_id')} • статус: {r.get('status', '')}")
+            it.setToolTip(f"{r.get('sample_id')} • {t('статус')}: {r.get('status', '')}")
             self.list.setItem(i, 1, it)
         self.list.blockSignals(False)
         if self.sid:
@@ -709,13 +710,13 @@ class RetouchDialog(QDialog):
                 except Exception:
                     self._photo_cache[self.sid] = self.api.sample_image(self.sid, "original")
             except Exception as e:
-                self.msg.setText(f"Не удалось загрузить: {e}"); return
+                self.msg.setText(t("Не удалось загрузить: {e}", e=e)); return
         mkey = (self.sid, kind)
         if mkey not in self._mask_cache:
             try:
                 self._mask_cache[mkey] = self.api.sample_image(self.sid, kind)
             except Exception as e:
-                self.msg.setText(f"Не удалось загрузить маску: {e}"); return
+                self.msg.setText(t("Не удалось загрузить маску: {e}", e=e)); return
         self.canvas.load(self._photo_cache[self.sid], self._mask_cache[mkey])
         self.zoom_label.setText(f"{int(self.canvas.zoom * 100)}%")
         try:
@@ -724,7 +725,7 @@ class RetouchDialog(QDialog):
                 self.ocr_edit.setText(str(m["ocr_text"]))
         except Exception:
             pass
-        self.msg.setText(f"Образец {self.sid}, вкладка: {self.canvas.kind}")
+        self.msg.setText(t("Образец {sid}, вкладка: {kind}", sid=self.sid, kind=self.canvas.kind))
 
     def save_mask(self):
         if not self.sid:
@@ -733,7 +734,7 @@ class RetouchDialog(QDialog):
             png = self.canvas.mask_png()
             self.api.save_mask(self.sid, self.canvas.kind, png)
             self._mask_cache[(self.sid, self.canvas.kind)] = png
-            self.msg.setText("Маска сохранена.")
+            self.msg.setText(t("Маска сохранена."))
         except client_mod.ApiError as e:
             self.msg.setText(str(e))
 
@@ -742,8 +743,10 @@ class RetouchDialog(QDialog):
             return
         try:
             d = self.api.recalc(self.sid)
-            self.msg.setText(f"Пересчёт: d1={d.get('d1')} d2={d.get('d2')} "
-                            f"l1..l4={d.get('l1')},{d.get('l2')},{d.get('l3')},{d.get('l4')} OCR={d.get('ocr_text')}")
+            self.msg.setText(t("Пересчёт: d1={d1} d2={d2} l1..l4={l1},{l2},{l3},{l4} OCR={ocr}",
+                               d1=d.get("d1"), d2=d.get("d2"),
+                               l1=d.get("l1"), l2=d.get("l2"), l3=d.get("l3"), l4=d.get("l4"),
+                               ocr=d.get("ocr_text")))
         except client_mod.ApiError as e:
             self.msg.setText(str(e))
 
@@ -752,7 +755,7 @@ class RetouchDialog(QDialog):
             return
         try:
             d = self.api.set_ocr(self.sid, float(self.ocr_edit.text().replace(",", ".")))
-            self.msg.setText(f"Число шкалы: {d.get('ocr_text')}")
+            self.msg.setText(t("Число шкалы: {v}", v=d.get("ocr_text")))
         except (ValueError, client_mod.ApiError) as e:
             self.msg.setText(str(e))
 
@@ -772,7 +775,7 @@ class RetouchDialog(QDialog):
                 if abs(r - tr) + abs(g - tg) + abs(b - tb) < 150:
                     img.setPixel(x, y, 0)   # прозрачный (маска ARGB)
         self.canvas.update()
-        self.msg.setText(f"Цвет {emoji} удалён.")
+        self.msg.setText(t("Цвет {emoji} удалён.", emoji=emoji))
 
     def copy_mask(self):
         """Копирование сохранённой ручной маски текущего типа на выбранные образцы.
@@ -786,16 +789,16 @@ class RetouchDialog(QDialog):
             return
         rows = [r for r in getattr(self, "rows", []) if r.get("sample_id") != self.sid]
         dlg = _QDialog(self)
-        dlg.setWindowTitle("Скопировать маску")
+        dlg.setWindowTitle(t("Скопировать маску"))
         dlg.resize(480, 540)
         layout = _QV(dlg)
-        layout.addWidget(QLabel(f"Тип: {self.canvas.kind}. Отметьте получателей галочками:"))
+        layout.addWidget(QLabel(t("Тип: {kind}. Отметьте получателей галочками:", kind=self.canvas.kind)))
         # --- Сессии (фильтр) ---
-        layout.addWidget(QLabel("Сессии"))
+        layout.addWidget(QLabel(t("Сессии")))
         sess = _QList(); sess.setMaximumHeight(130)
         layout.addWidget(sess)
         sess_ids = [None]
-        sess.addItem(f"Все образцы ({len(rows)})")
+        sess.addItem(t("Все образцы ({n})", n=len(rows)))
         groups = {}
         for r in rows:
             sid_ = r.get("session_id")
@@ -809,7 +812,7 @@ class RetouchDialog(QDialog):
             sess.addItem(f"{nm or sid_} ({n})"); sess_ids.append(sid_)
         n_none = sum(1 for r in rows if r.get("session_id") is None)
         if n_none:
-            sess.addItem(f"Без сессии ({n_none})"); sess_ids.append("none")
+            sess.addItem(t("Без сессии ({n})", n=n_none)); sess_ids.append("none")
         # --- Образцы (чекбоксы + сортировка) ---
         tbl = _QTW(0, 3)
         tbl.verticalHeader().setVisible(False)
@@ -829,7 +832,7 @@ class RetouchDialog(QDialog):
                                        r.get("session_seq") or 0, r.get("filename") or ""))
             if not asc:
                 rr.reverse()
-            labels = ["Выбор", "№", "Название"]
+            labels = [t("Выбор"), "№", t("Название")]
             labels[col] += " ▲" if asc else " ▼"
             tbl.setHorizontalHeaderLabels(labels)
             tbl.blockSignals(True); tbl.setRowCount(len(rr))
@@ -860,7 +863,7 @@ class RetouchDialog(QDialog):
         tbl.horizontalHeader().sectionClicked.connect(on_header)
         sess.currentRowChanged.connect(on_sess)
         sess.setCurrentRow(0)
-        b = QPushButton("Применить")
+        b = QPushButton(t("Применить"))
         b.clicked.connect(lambda: self._do_copy(dlg, tbl))
         layout.addWidget(b)
         dlg.exec()
@@ -884,22 +887,22 @@ class RetouchDialog(QDialog):
                 if v and v not in targets:
                     targets.append(v)
         if not targets:
-            _MB.information(dlg, "Ничего не выбрано",
-                            "Отметьте получателей галочками в колонке «Выбор»\n"
-                            "или выделите строки в таблице.")
+            _MB.information(dlg, t("Ничего не выбрано"),
+                            t("Отметьте получателей галочками в колонке «Выбор»\n"
+                              "или выделите строки в таблице."))
             return
         try:
             d = self.api.copy_mask(self.sid, self.canvas.kind, targets)
             copied = (d or {}).get("copied") or []
             errs = (d or {}).get("errors") or []
-            txt = f"Маска скопирована на {len(copied)} образцов." if copied else "Ничего не скопировано."
+            txt = t("Маска скопирована на {n} образцов.", n=len(copied)) if copied else t("Ничего не скопировано.")
             if errs:
-                txt += "\nОшибки:\n" + "\n".join(str(e) for e in errs[:10])
+                txt += t("\nОшибки:\n") + "\n".join(str(e) for e in errs[:10])
             self.msg.setText(txt.split("\n")[0])
-            _MB.information(dlg, "Копирование маски", txt)
+            _MB.information(dlg, t("Копирование маски"), txt)
         except client_mod.ApiError as e:
             self.msg.setText(str(e))
-            _MB.critical(dlg, "Копирование маски", str(e))
+            _MB.critical(dlg, t("Копирование маски"), str(e))
         dlg.accept()
 
     def reanalyze(self):
@@ -907,7 +910,8 @@ class RetouchDialog(QDialog):
             return
         try:
             d = self.api.reanalyze(self.sid)
-            self.msg.setText(f"Переанализ ИИ: d1={d.get('d1')} d2={d.get('d2')} OCR={d.get('ocr_text')}")
+            self.msg.setText(t("Переанализ ИИ: d1={d1} d2={d2} OCR={ocr}",
+                               d1=d.get("d1"), d2=d.get("d2"), ocr=d.get("ocr_text")))
             # Маски на сервере заменились — сбрасываем кэш и грузим свежие
             self._photo_cache.pop(self.sid, None)
             for k in [k for k in self._mask_cache if k[0] == self.sid]:
