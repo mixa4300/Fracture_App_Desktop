@@ -64,3 +64,7 @@ Download **FractureAppDesktop.exe** from the Releases section and run it. No ins
 - Ключ API: Credential Manager Windows (резерв — `%APPDATA%\FractureDesktop\key_fallback.txt`); настройки — `config.json`; логи — `startup_log.txt` и `FractureAppDesktop_error.log`.
 
 **Версия / Version: v1.00** (метка сборки — в заголовке окна приложения).
+
+## License / Лицензия
+
+MIT — см. файл LICENSE. / MIT — see the LICENSE file.
